@@ -14,26 +14,59 @@
     { id: "high-glow", name: "Bright Glow", css: "brightness(1.10) contrast(0.94) saturate(1.08)", tint: "rgba(255, 255, 255, 0.08)" },
   ];
 
+  // Preload exact PNG overlays from f:\Project\Photobooth\ica (100% original artwork fidelity!)
+  const OVERLAY_CACHE = {};
+  const OVERLAY_READY_CBS = [];
+  function loadOverlay(url) {
+    if (OVERLAY_CACHE[url]) return OVERLAY_CACHE[url];
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      OVERLAY_READY_CBS.forEach((cb) => { try { cb(); } catch (e) {} });
+    };
+    img.src = url;
+    OVERLAY_CACHE[url] = img;
+    return img;
+  }
+  function onOverlayReady(cb) { OVERLAY_READY_CBS.push(cb); }
+
+  const OVERLAY_URLS = {
+    guts: "./assets/ica_guts_overlay.png",
+    lace: "./assets/ica_lace_overlay.png",
+    sour: "./assets/ica_sour_overlay.png",
+  };
+  Object.values(OVERLAY_URLS).forEach(loadOverlay);
+
   const TEMPLATES = [
     {
+      id: "ica-guts-strip",
+      name: "Annisa GUTS White",
+      subtitle: "2×6 Original Artwork • 4 Foto",
+      shots: 4,
+      isStrip: true,
+      accent: "#7c3aed",
+      previewBg: "#f5f3ff",
+      render: drawIcaGutsOverlay,
+    },
+    {
       id: "ica-sour-strip",
-      name: "Annisa Level Up 25",
-      subtitle: "2×6 SOUR Strip • 4 Foto",
+      name: "Annisa SOUR Scrapbook",
+      subtitle: "2×6 Original Artwork • 4 Foto",
       shots: 4,
       isStrip: true,
       accent: "#a855f7",
-      previewBg: "repeating-linear-gradient(90deg,#b79fd6 0,#b79fd6 16px,#a184c9 16px,#a184c9 32px)",
-      render: drawIcaSourStrip,
+      previewBg: "#b79fd6",
+      render: drawIcaSourOverlay,
     },
     {
       id: "ica-lace-strip",
       name: "Annisa Purple Lace",
-      subtitle: "2×6 Lace Strip • 4 Foto",
+      subtitle: "2×6 Original Artwork • 4 Foto",
       shots: 4,
       isStrip: true,
       accent: "#d8b4fe",
-      previewBg: "repeating-linear-gradient(90deg,#7c5c9c 0,#7c5c9c 16px,#6a4c8a 16px,#6a4c8a 32px)",
-      render: drawIcaLaceStrip,
+      previewBg: "#7c5c9c",
+      render: drawIcaLaceOverlay,
     },
     {
       id: "y2k-strip",
@@ -1065,6 +1098,49 @@
     ctx.fillText("🎀", W / 2, 1744);
   }
 
+  function drawOverlayTemplate(ctx, overlayUrl, slots, photos, opts) {
+    const W = 600, H = 1800;
+    const { filterObj, mirror } = opts;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+    // Draw live customer photos UNDERNEATH transparent slot holes
+    slots.forEach(([x, y, w, h], i) => {
+      drawImageCover(ctx, photos[i], x, y, w, h, filterObj, 0, mirror);
+    });
+    // Draw exact original artwork PNG overlay ON TOP
+    const ov = loadOverlay(overlayUrl);
+    if (ov && ov.complete && ov.naturalWidth > 0) {
+      ctx.drawImage(ov, 0, 0, W, H);
+    }
+  }
+
+  function drawIcaGutsOverlay(ctx, photos, opts) {
+    drawOverlayTemplate(ctx, OVERLAY_URLS.guts, [
+      [82, 356, 436, 311],
+      [82, 685, 436, 311],
+      [82, 1013, 436, 311],
+      [82, 1341, 436, 311],
+    ], photos, opts);
+  }
+
+  function drawIcaLaceOverlay(ctx, photos, opts) {
+    drawOverlayTemplate(ctx, OVERLAY_URLS.lace, [
+      [90, 352, 420, 270],
+      [90, 670, 420, 270],
+      [90, 988, 420, 270],
+      [90, 1306, 420, 270],
+    ], photos, opts);
+  }
+
+  function drawIcaSourOverlay(ctx, photos, opts) {
+    drawOverlayTemplate(ctx, OVERLAY_URLS.sour, [
+      [58, 414, 484, 280],
+      [58, 712, 484, 280],
+      [58, 1010, 484, 280],
+      [58, 1308, 484, 280],
+    ], photos, opts);
+  }
+
   function renderComposite(templateId, photos, options) {
     const tpl = TEMPLATES.find((t) => t.id === templateId) || TEMPLATES[0];
     const filterObj = FILTERS.find((f) => f.id === options.filterId) || FILTERS[0];
@@ -1110,5 +1186,5 @@
     }
   }
 
-  global.BoothTemplates = { TEMPLATES, FILTERS, renderComposite };
+  global.BoothTemplates = { TEMPLATES, FILTERS, renderComposite, onOverlayReady };
 })(typeof window !== "undefined" ? window : globalThis);

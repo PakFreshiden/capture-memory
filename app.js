@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const { TEMPLATES, FILTERS, renderComposite } = window.BoothTemplates;
+  const { TEMPLATES, FILTERS, renderComposite, onOverlayReady } = window.BoothTemplates;
   const { renderQRSvg } = window.BoothQR;
   const { encodeCanvasesToBlob } = window.BoothGIF;
 
@@ -1008,6 +1008,10 @@
 
   bindEvents();
   loadServerInfo();
+  onOverlayReady(() => {
+    if (state.screen === "template") renderTemplateGrid();
+    if (state.screen === "result") renderFinalComposite(false);
+  });
 
   // Register Service Worker for offline mode (works in Chrome, Edge, Safari, Firefox)
   if ("serviceWorker" in navigator) {

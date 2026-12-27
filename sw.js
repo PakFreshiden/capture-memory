@@ -1,4 +1,4 @@
-const CACHE_NAME = "capture-memory-v8";
+const CACHE_NAME = "capture-memory-v9";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -10,6 +10,9 @@ const APP_SHELL = [
   "./app.js",
   "./manifest.json",
   "./icon.svg",
+  "./assets/ica_guts_overlay.png",
+  "./assets/ica_lace_overlay.png",
+  "./assets/ica_sour_overlay.png",
 ];
 
 self.addEventListener("install", (event) => {
