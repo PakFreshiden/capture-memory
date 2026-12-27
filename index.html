@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Capture Memory" />
+  <meta name="theme-color" content="#080d1a" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <title>Capture Memory — Photobooth</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="flash-overlay"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand" id="btn-home">
+      <span class="brand-dot"></span>
+      <span id="topbar-title">CAPTURE MEMORY</span>
+    </div>
+    <div class="status-group">
+      <span id="printer-status-pill" class="status-pill">🖨 Mengecek printer…</span>
+      <button id="btn-open-gallery" class="icon-btn" title="Galeri & Cetak Ulang">🗂</button>
+      <button id="btn-open-settings" class="icon-btn" title="Pengaturan">⚙</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- SCREEN 1: WELCOME -->
+    <section id="screen-welcome" class="screen active">
+      <div class="welcome-card">
+        <div class="eyebrow" id="welcome-subtitle">VOL. 01 // 2026</div>
+        <h1 id="welcome-title">CAPTURE MEMORY</h1>
+        <p class="welcome-desc">Pilih template favoritmu, pose di depan kamera iPad, tambah filter, lalu langsung cetak &amp; scan QR untuk simpan soft file.</p>
+        <div class="welcome-meta">
+          <div class="meta-chip">⏱ <span id="welcome-time">08.00–22.00</span></div>
+          <div class="meta-chip">🖨 Canon SELPHY CP800 (4×6")</div>
+          <div class="meta-chip">📱 QR Soft File HD</div>
+        </div>
+        <button id="btn-start" class="btn-cta">MULAI FOTO →</button>
+      </div>
+    </section>
+
+    <!-- SCREEN 2: TEMPLATE PICKER -->
+    <section id="screen-template" class="screen">
+      <div class="section-head">
+        <button class="btn-back" data-go="welcome">← Kembali</button>
+        <div>
+          <h2>Pilih Template</h2>
+          <p class="muted">Format 2×6 otomatis tercetak 2 strip berdampingan di 1 lembar 4×6" CP800.</p>
+        </div>
+        <button id="btn-to-camera" class="btn-primary">Lanjut ke Kamera →</button>
+      </div>
+      <div id="template-grid" class="template-grid"></div>
+    </section>
+
+    <!-- SCREEN 3: CAMERA & COUNTDOWN -->
+    <section id="screen-camera" class="screen">
+      <div class="camera-layout">
+        <div class="viewfinder-wrap">
+          <video id="camera-video" autoplay playsinline muted></video>
+          <div id="camera-fallback" class="camera-fallback hidden">
+            <div class="fallback-icon">📷</div>
+            <p id="camera-error-text">Kamera belum aktif atau tidak tersedia.</p>
+            <div class="fallback-actions">
+              <button id="btn-retry-camera" class="btn-secondary">Coba Lagi Kamera</button>
+              <button id="btn-upload-photo" class="btn-primary">Upload Foto</button>
+              <button id="btn-demo-shots" class="btn-secondary">Isi Foto Demo</button>
+            </div>
+          </div>
+          <div id="countdown-overlay" class="countdown-overlay hidden">3</div>
+          <div class="hud-top">
+            <span class="hud-badge"><span class="rec-dot"></span> LIVE</span>
+            <span id="shot-progress" class="hud-badge">Foto 1 / 4</span>
+          </div>
+          <div class="hud-bottom">
+            <button id="btn-flip-cam" class="hud-btn">🔄 Ganti Kamera</button>
+            <button id="btn-mirror-toggle" class="hud-btn">↔ Mirror: ON</button>
+            <button id="btn-upload-inline" class="hud-btn">📁 Upload</button>
+          </div>
+        </div>
+
+        <aside class="camera-side">
+          <div class="side-block">
+            <div class="side-title">Filter Kamera</div>
+            <div id="cam-filter-chips" class="chip-grid"></div>
+          </div>
+          <div class="side-block">
+            <div class="side-title">Hasil Jepretan <span class="muted">(tap untuk retake)</span></div>
+            <div id="shot-thumbs" class="thumb-grid"></div>
+          </div>
+          <div class="camera-actions">
+            <button id="btn-capture" class="btn-shutter">📸 Ambil Semua Foto</button>
+            <button id="btn-single-capture" class="btn-secondary">Ambil 1 Foto</button>
+            <button id="btn-retake-all" class="btn-ghost">↺ Ulang Semua</button>
+            <button id="btn-to-result" class="btn-primary hidden">Lihat Hasil &amp; Print →</button>
+          </div>
+        </aside>
+      </div>
+      <input id="file-input" type="file" accept="image/*" multiple class="hidden" />
+    </section>
+
+    <!-- SCREEN 4: RESULT / FILTER / PRINT / QR -->
+    <section id="screen-result" class="screen">
+      <div class="result-layout">
+        <div class="preview-pane">
+          <div class="preview-toggle">
+            <button id="btn-view-soft" class="seg-btn active">Soft File</button>
+            <button id="btn-view-sheet" class="seg-btn">Sheet Cetak 4×6"</button>
+          </div>
+          <div class="preview-frame">
+            <canvas id="result-canvas"></canvas>
+          </div>
+        </div>
+
+        <aside class="result-side">
+          <div class="panel">
+            <h3>1. Pilih Filter</h3>
+            <div id="result-filter-chips" class="chip-grid"></div>
+          </div>
+
+          <div class="panel">
+            <h3>2. Cetak Foto</h3>
+            <div class="print-row">
+              <div class="copies-control">
+                <span>Jumlah:</span>
+                <button id="btn-copy-minus" class="qty-btn">−</button>
+                <strong id="print-copies">1</strong>
+                <button id="btn-copy-plus" class="qty-btn">+</button>
+              </div>
+              <span id="print-target-label" class="muted small">Printer: —</span>
+            </div>
+            <button id="btn-print" class="btn-cta small-cta">🖨 Print ke SELPHY CP800</button>
+            <button id="btn-download-local" class="btn-secondary full-w">⬇ Simpan PNG ke HP / iPad</button>
+          </div>
+
+          <div class="panel qr-panel">
+            <h3>3. Scan QR Soft File</h3>
+            <div class="qr-box">
+              <div id="qr-container" class="qr-svg">Menyiapkan QR…</div>
+              <div class="qr-info">
+                <p id="qr-status">Mengunggah hasil ke server lokal…</p>
+                <code id="qr-url" class="qr-url">—</code>
+                <span class="muted small">Pastikan HP terhubung ke Wi-Fi yang sama.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="result-footer-actions">
+            <button id="btn-back-cam" class="btn-secondary">← Retake</button>
+            <button id="btn-new-session" class="btn-primary">✨ Sesi Baru</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: SETTINGS -->
+  <div id="modal-settings" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>⚙ Pengaturan Kiosk &amp; Printer</h2>
+        <button class="icon-btn" data-close="modal-settings">✕</button>
+      </div>
+      <div class="form-grid">
+        <label>Judul Event<input id="cfg-eventTitle" type="text" placeholder="PHOTOBOOTH" /></label>
+        <label>Subtitle / Vol<input id="cfg-eventSubtitle" type="text" placeholder="VOL. 01 // 2026" /></label>
+        <label>Jam Buka / Waktu<input id="cfg-openTime" type="text" placeholder="08.00–22.00" /></label>
+        <label>Teks Pill Tengah<input id="cfg-pillText" type="text" placeholder="RANDOM THINGY" /></label>
+        <label class="span-2">Footer<input id="cfg-footerText" type="text" placeholder="MEMORIES // NEXT IS NOW" /></label>
+        <label class="span-2">Teks Rules (Card 4×6)<input id="cfg-rulesBody" type="text" /></label>
+        <label class="span-2">
+          Printer (USB di Laptop Windows)
+          <div class="inline-row">
+            <select id="cfg-printerName"></select>
+            <button id="btn-refresh-printers" class="btn-secondary" type="button">🔄</button>
+          </div>
+        </label>
+        <label>Countdown (detik)<input id="cfg-countdownSec" type="number" min="1" max="10" value="3" /></label>
+        <label>Default Copy Print<input id="cfg-copies" type="number" min="1" max="10" value="1" /></label>
+        <label class="check-row"><input id="cfg-mirrorCamera" type="checkbox" /> Mirror kamera selfie</label>
+        <label class="check-row"><input id="cfg-autoPrint" type="checkbox" /> Auto-print saat masuk hasil</label>
+      </div>
+      <div class="server-box">
+        <div><strong>URL iPad (HTTPS):</strong> <code id="info-kiosk-url">—</code></div>
+        <div><strong>Base QR (HTTP):</strong> <code id="info-dl-url">—</code></div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" data-close="modal-settings">Batal</button>
+        <button id="btn-save-settings" class="btn-primary">Simpan Pengaturan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: GALLERY -->
+  <div id="modal-gallery" class="modal hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h2>🗂 Galeri &amp; Cetak Ulang</h2>
+        <button class="icon-btn" data-close="modal-gallery">✕</button>
+      </div>
+      <div id="gallery-grid" class="gallery-grid"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: QR POPUP (from Gallery) -->
+  <div id="modal-qr" class="modal hidden">
+    <div class="modal-card narrow" style="text-align:center;">
+      <div class="modal-head">
+        <h2>📱 QR Soft File</h2>
+        <button class="icon-btn" data-close="modal-qr">✕</button>
+      </div>
+      <div id="modal-qr-svg" class="qr-svg center"></div>
+      <code id="modal-qr-url" class="qr-url"></code>
+    </div>
+  </div>
+
+  <script src="qr.js"></script>
+  <script src="templates.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

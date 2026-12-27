@@ -1,0 +1,800 @@
+/* Photobooth Kiosk App — iPad Camera + Filter + Canon SELPHY CP800 Print + QR Soft File */
+(function () {
+  "use strict";
+
+  const { TEMPLATES, FILTERS, renderComposite } = window.BoothTemplates;
+  const { renderQRSvg } = window.BoothQR;
+
+  const state = {
+    screen: "welcome",
+    serverInfo: null,
+    config: {
+      eventTitle: "CAPTURE MEMORY",
+      eventSubtitle: "VOL. 01 // 2026",
+      openTime: "08.00–22.00",
+      footerText: "MEMORIES // NEXT IS NOW",
+      pillText: "RANDOM THINGY",
+      rulesTitle: "ABOUT US // RULES",
+      rulesBody: "Strike a pose, smile bright & scan the QR code to save your digital memories!",
+      printerName: "",
+      copies: 1,
+      countdownSec: 3,
+      mirrorCamera: true,
+      autoPrint: false,
+    },
+    templateId: TEMPLATES[0].id,
+    filterId: FILTERS[0].id,
+    facingMode: "user",
+    stream: null,
+    shots: [], // Array of Image elements or null
+    activeSlot: 0,
+    isCapturing: false,
+    viewMode: "soft", // "soft" or "sheet"
+    lastComposite: null,
+    currentSession: null,
+    uploadToken: 0,
+    printCopies: 1,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  // Toast helper
+  let toastTimer = null;
+  function showToast(msg, isError = false) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.className = "toast" + (isError ? " error" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
+  }
+
+  // Web Audio shutter beep & click (no external audio files needed)
+  let audioCtx = null;
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  }
+  function playBeep(freq = 880, dur = 0.09) {
+    try {
+      ensureAudio();
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(); osc.stop(audioCtx.currentTime + dur);
+    } catch (e) {}
+  }
+  function playShutter() {
+    try {
+      ensureAudio();
+      if (!audioCtx) return;
+      const bufSize = Math.floor(audioCtx.sampleRate * 0.09);
+      const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.25));
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      const gain = audioCtx.createGain();
+      gain.gain.value = 0.35;
+      src.connect(gain); gain.connect(audioCtx.destination);
+      src.start();
+    } catch (e) {}
+  }
+  function triggerFlash() {
+    const f = $("flash-overlay");
+    f.classList.add("flash");
+    requestAnimationFrame(() => setTimeout(() => f.classList.remove("flash"), 60));
+  }
+
+  function getSelectedTemplate() {
+    return TEMPLATES.find((t) => t.id === state.templateId) || TEMPLATES[0];
+  }
+  function getSelectedFilter() {
+    return FILTERS.find((f) => f.id === state.filterId) || FILTERS[0];
+  }
+
+  // Screen navigation
+  function go(screenName) {
+    state.screen = screenName;
+    document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
+    const el = $(`screen-${screenName}`);
+    if (el) el.classList.add("active");
+
+    if (screenName === "template") {
+      renderTemplateGrid();
+    } else if (screenName === "camera") {
+      initSlotsForTemplate();
+      startCamera();
+      renderCameraFilterChips();
+      renderThumbs();
+      updateCameraActionState();
+    } else if (screenName === "result") {
+      renderResultFilterChips();
+      renderFinalComposite(true);
+    }
+  }
+
+  // Server API
+  async function loadServerInfo() {
+    try {
+      const res = await fetch("/api/info");
+      const data = await res.json();
+      if (!data.ok) return;
+      state.serverInfo = data;
+      state.config = { ...state.config, ...(data.config || {}) };
+      state.printCopies = state.config.copies || 1;
+      applyConfigToUI();
+      updatePrinterUI(data.printers || []);
+    } catch (err) {
+      $("printer-status-pill").textContent = "⚠ Offline mode";
+      $("printer-status-pill").className = "status-pill warn";
+    }
+  }
+
+  function applyConfigToUI() {
+    $("topbar-title").textContent = state.config.eventTitle || "CAPTURE MEMORY";
+    $("welcome-title").textContent = state.config.eventTitle || "CAPTURE MEMORY";
+    $("welcome-subtitle").textContent = state.config.eventSubtitle || "VOL. 01 // 2026";
+    $("welcome-time").textContent = state.config.openTime || "08.00–22.00";
+    $("print-copies").textContent = String(state.printCopies);
+    $("print-target-label").textContent = state.config.printerName
+      ? `Printer: ${state.config.printerName}`
+      : "Printer: Belum dipilih";
+    $("btn-mirror-toggle").textContent = `↔ Mirror: ${state.config.mirrorCamera ? "ON" : "OFF"}`;
+    $("camera-video").classList.toggle("mirror", !!state.config.mirrorCamera);
+  }
+
+  function updatePrinterUI(printers) {
+    const pill = $("printer-status-pill");
+    const chosen = state.config.printerName;
+    if (chosen) {
+      const isSelphy = chosen.toLowerCase().includes("selphy") || chosen.toLowerCase().includes("cp800");
+      pill.textContent = isSelphy ? `🖨 ${chosen}` : `🖨 ${chosen}`;
+      pill.className = "status-pill " + (isSelphy ? "ok" : "warn");
+    } else if (printers.some((p) => p.isSelphy)) {
+      const sp = printers.find((p) => p.isSelphy);
+      state.config.printerName = sp.name;
+      pill.textContent = `🖨 ${sp.name}`;
+      pill.className = "status-pill ok";
+    } else {
+      pill.textContent = "🖨 CP800 belum dipilih";
+      pill.className = "status-pill warn";
+    }
+    $("print-target-label").textContent = state.config.printerName
+      ? `Printer: ${state.config.printerName}`
+      : "Printer: Pilih di ⚙";
+  }
+
+  // Template Picker
+  function renderTemplateGrid() {
+    const grid = $("template-grid");
+    grid.innerHTML = "";
+    TEMPLATES.forEach((tpl) => {
+      const card = document.createElement("div");
+      card.className = "tpl-card" + (tpl.id === state.templateId ? " selected" : "");
+      card.onclick = () => {
+        state.templateId = tpl.id;
+        renderTemplateGrid();
+      };
+
+      const prevWrap = document.createElement("div");
+      prevWrap.className = "tpl-preview";
+      const previewCanvas = document.createElement("canvas");
+      const out = renderComposite(tpl.id, [], {
+        filterId: "original",
+        config: state.config,
+        mirror: false,
+      });
+      const src = tpl.isStrip ? out.softCanvas : out.printCanvas;
+      const scale = 0.25;
+      previewCanvas.width = Math.round(src.width * scale);
+      previewCanvas.height = Math.round(src.height * scale);
+      previewCanvas.getContext("2d").drawImage(src, 0, 0, previewCanvas.width, previewCanvas.height);
+      prevWrap.appendChild(previewCanvas);
+
+      const name = document.createElement("div");
+      name.className = "tpl-name";
+      name.textContent = tpl.name;
+      const sub = document.createElement("div");
+      sub.className = "tpl-sub";
+      sub.textContent = tpl.subtitle;
+
+      card.appendChild(prevWrap);
+      card.appendChild(name);
+      card.appendChild(sub);
+      grid.appendChild(card);
+    });
+  }
+
+  // Camera
+  function initSlotsForTemplate() {
+    const needed = getSelectedTemplate().shots;
+    if (state.shots.length !== needed) {
+      state.shots = new Array(needed).fill(null);
+      state.activeSlot = 0;
+    }
+  }
+
+  async function startCamera() {
+    const video = $("camera-video");
+    const fallback = $("camera-fallback");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      fallback.classList.remove("hidden");
+      $("camera-error-text").textContent =
+        "Browser memblokir kamera. Pastikan buka lewat HTTPS (port 8443) di iPad Safari, atau gunakan Upload Foto.";
+      return;
+    }
+    stopCamera();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: state.facingMode,
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+        audio: false,
+      });
+      state.stream = stream;
+      video.srcObject = stream;
+      video.classList.toggle("mirror", !!state.config.mirrorCamera && state.facingMode === "user");
+      video.style.filter = getSelectedFilter().css;
+      fallback.classList.add("hidden");
+    } catch (err) {
+      fallback.classList.remove("hidden");
+      $("camera-error-text").textContent = `Gagal akses kamera: ${err.message}. Izinkan kamera di Safari atau pakai Upload Foto.`;
+    }
+  }
+
+  function stopCamera() {
+    if (state.stream) {
+      state.stream.getTracks().forEach((t) => t.stop());
+      state.stream = null;
+    }
+  }
+
+  function renderCameraFilterChips() {
+    const wrap = $("cam-filter-chips");
+    wrap.innerHTML = "";
+    FILTERS.forEach((f) => {
+      const b = document.createElement("button");
+      b.className = "chip" + (f.id === state.filterId ? " active" : "");
+      b.textContent = f.name;
+      b.onclick = () => {
+        state.filterId = f.id;
+        $("camera-video").style.filter = f.css;
+        renderCameraFilterChips();
+      };
+      wrap.appendChild(b);
+    });
+  }
+
+  function renderThumbs() {
+    const grid = $("shot-thumbs");
+    grid.innerHTML = "";
+    state.shots.forEach((img, idx) => {
+      const el = document.createElement("div");
+      el.className = "thumb" + (idx === state.activeSlot ? " active-slot" : "");
+      el.onclick = () => {
+        state.activeSlot = idx;
+        renderThumbs();
+        updateCameraActionState();
+      };
+      if (img) {
+        const iel = document.createElement("img");
+        iel.src = img.src;
+        el.appendChild(iel);
+      } else {
+        el.textContent = `Slot 0${idx + 1}`;
+      }
+      const badge = document.createElement("span");
+      badge.className = "thumb-badge";
+      badge.textContent = `0${idx + 1}`;
+      el.appendChild(badge);
+      grid.appendChild(el);
+    });
+  }
+
+  function updateCameraActionState() {
+    const total = state.shots.length;
+    const filled = state.shots.filter(Boolean).length;
+    $("shot-progress").textContent = `Foto ${Math.min(filled + 1, total)} / ${total}`;
+    $("btn-to-result").classList.toggle("hidden", filled < total);
+    $("btn-capture").disabled = state.isCapturing;
+    $("btn-single-capture").disabled = state.isCapturing;
+  }
+
+  function captureVideoFrame() {
+    const video = $("camera-video");
+    if (!video || !video.videoWidth) return null;
+    const c = document.createElement("canvas");
+    c.width = video.videoWidth;
+    c.height = video.videoHeight;
+    const ctx = c.getContext("2d");
+    const shouldMirror = !!state.config.mirrorCamera && state.facingMode === "user";
+    if (shouldMirror) {
+      ctx.translate(c.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, c.width, c.height);
+    const img = new Image();
+    img.src = c.toDataURL("image/jpeg", 0.92);
+    return img;
+  }
+
+  async function runCountdownAndShoot(slotIdx) {
+    const overlay = $("countdown-overlay");
+    const secs = Math.max(1, Number(state.config.countdownSec) || 3);
+    overlay.classList.remove("hidden");
+    for (let s = secs; s >= 1; s--) {
+      overlay.textContent = String(s);
+      playBeep(s === 1 ? 1100 : 760, 0.08);
+      await new Promise((r) => setTimeout(r, 900));
+    }
+    overlay.classList.add("hidden");
+    triggerFlash();
+    playShutter();
+
+    const frame = captureVideoFrame();
+    if (!frame) {
+      showToast("Kamera belum siap — gunakan Upload Foto atau Demo.", true);
+      return false;
+    }
+    await new Promise((r) => { frame.onload = r; setTimeout(r, 150); });
+    state.shots[slotIdx] = frame;
+    renderThumbs();
+    updateCameraActionState();
+    return true;
+  }
+
+  async function captureAllSequence() {
+    if (state.isCapturing) return;
+    if (!state.stream) {
+      showToast("Kamera tidak aktif — klik Upload Foto atau Isi Demo.", true);
+      return;
+    }
+    ensureAudio();
+    state.isCapturing = true;
+    updateCameraActionState();
+    for (let i = 0; i < state.shots.length; i++) {
+      if (state.shots[i]) continue;
+      state.activeSlot = i;
+      renderThumbs();
+      const ok = await runCountdownAndShoot(i);
+      if (!ok) break;
+      if (i < state.shots.length - 1) await new Promise((r) => setTimeout(r, 650));
+    }
+    state.isCapturing = false;
+    updateCameraActionState();
+    if (state.shots.every(Boolean)) {
+      showToast("Semua foto selesai! Lanjut pilih filter & cetak.");
+      setTimeout(() => go("result"), 450);
+    }
+  }
+
+  async function captureSingleShot() {
+    if (state.isCapturing || !state.stream) {
+      showToast("Kamera tidak aktif.", true);
+      return;
+    }
+    ensureAudio();
+    state.isCapturing = true;
+    updateCameraActionState();
+    await runCountdownAndShoot(state.activeSlot);
+    const nextEmpty = state.shots.findIndex((s) => !s);
+    if (nextEmpty !== -1) state.activeSlot = nextEmpty;
+    state.isCapturing = false;
+    renderThumbs();
+    updateCameraActionState();
+  }
+
+  function makeDemoShots() {
+    const palettes = [
+      ["#60a5fa", "#2563eb", "POSE 01 ✨"],
+      ["#38bdf8", "#0ea5e9", "POSE 02 ✌️"],
+      ["#818cf8", "#4f46e5", "POSE 03 😎"],
+      ["#34d399", "#059669", "POSE 04 🎉"],
+    ];
+    state.shots = state.shots.map((_, i) => {
+      const [c1, c2, lbl] = palettes[i % palettes.length];
+      const c = document.createElement("canvas");
+      c.width = 960; c.height = 720;
+      const ctx = c.getContext("2d");
+      const g = ctx.createLinearGradient(0, 0, c.width, c.height);
+      g.addColorStop(0, c1); g.addColorStop(1, c2);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.fillStyle = "rgba(255,255,255,0.22)";
+      ctx.beginPath(); ctx.arc(240, 220, 180, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(760, 560, 220, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "900 72px 'Segoe UI', Arial, sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(lbl, c.width / 2, c.height / 2);
+      const img = new Image();
+      img.src = c.toDataURL("image/jpeg", 0.9);
+      return img;
+    });
+    setTimeout(() => {
+      renderThumbs();
+      updateCameraActionState();
+      showToast("Foto demo siap! Klik 'Lihat Hasil & Print'.");
+    }, 100);
+  }
+
+  function handleUploadedFiles(files) {
+    if (!files || !files.length) return;
+    Array.from(files).forEach((file) => {
+      const targetIdx = state.shots.findIndex((s) => !s);
+      const idx = targetIdx !== -1 ? targetIdx : state.activeSlot;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          state.shots[idx] = img;
+          const next = state.shots.findIndex((s) => !s);
+          if (next !== -1) state.activeSlot = next;
+          renderThumbs();
+          updateCameraActionState();
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Result / Composite / Save / Print / QR
+  function renderResultFilterChips() {
+    const wrap = $("result-filter-chips");
+    wrap.innerHTML = "";
+    FILTERS.forEach((f) => {
+      const b = document.createElement("button");
+      b.className = "chip" + (f.id === state.filterId ? " active" : "");
+      b.textContent = f.name;
+      b.onclick = () => {
+        state.filterId = f.id;
+        renderResultFilterChips();
+        renderFinalComposite(true);
+      };
+      wrap.appendChild(b);
+    });
+  }
+
+  function renderFinalComposite(triggerSave = false) {
+    // Images already mirrored during capture if needed; pass mirror=false here
+    const out = renderComposite(state.templateId, state.shots, {
+      filterId: state.filterId,
+      config: state.config,
+      mirror: false,
+    });
+    state.lastComposite = out;
+
+    const src = state.viewMode === "sheet" ? out.printCanvas : out.softCanvas;
+    const target = $("result-canvas");
+    target.width = src.width;
+    target.height = src.height;
+    target.getContext("2d").drawImage(src, 0, 0);
+
+    if (triggerSave) saveSessionToServer(out);
+  }
+
+  async function saveSessionToServer(out) {
+    const myToken = ++state.uploadToken;
+    $("qr-status").textContent = "Menyimpan & membuat QR…";
+    $("qr-container").textContent = "⏳";
+
+    try {
+      const printDataUrl = out.printCanvas.toDataURL("image/png");
+      const softDataUrl = out.softCanvas === out.printCanvas ? printDataUrl : out.softCanvas.toDataURL("image/png");
+      const rawShots = state.shots.filter(Boolean).map((img) => img.src);
+
+      const res = await fetch("/api/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: state.currentSession ? state.currentSession.id : "",
+          templateId: out.template.id,
+          templateName: out.template.name,
+          eventTitle: state.config.eventTitle,
+          filterName: out.filter.name,
+          printDataUrl,
+          softDataUrl,
+          rawShots,
+        }),
+      });
+      const data = await res.json();
+      if (myToken !== state.uploadToken) return;
+      if (!data.ok) throw new Error(data.error || "Gagal menyimpan");
+
+      state.currentSession = data.session;
+      const dlUrl = data.session.downloadUrl;
+      $("qr-container").innerHTML = renderQRSvg(dlUrl, 132, 3);
+      $("qr-url").textContent = dlUrl;
+      $("qr-status").textContent = "Scan QR dengan kamera HP untuk download!";
+
+      if (state.config.autoPrint && !data.session.printed) {
+        triggerPrint();
+      }
+    } catch (err) {
+      if (myToken !== state.uploadToken) return;
+      $("qr-status").textContent = "Server lokal tidak aktif — tetap bisa Download PNG.";
+      $("qr-container").textContent = "OFFLINE";
+      $("qr-url").textContent = "Jalankan start.bat di laptop.";
+    }
+  }
+
+  async function triggerPrint() {
+    if (!state.currentSession) {
+      showToast("Tunggu hasil tersimpan dulu sebelum print.", true);
+      return;
+    }
+    const btn = $("btn-print");
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "🖨 Mengirim ke printer…";
+    try {
+      const res = await fetch("/api/print", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: state.currentSession.id,
+          printerName: state.config.printerName,
+          copies: state.printCopies,
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || "Print gagal");
+      showToast(`Terkirim ke ${data.result.printer} (${state.printCopies}×)!`);
+    } catch (err) {
+      showToast(`Print gagal: ${err.message}`, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  }
+
+  async function downloadLocalPng() {
+    if (!state.lastComposite) return;
+    const src = state.viewMode === "sheet" ? state.lastComposite.printCanvas : state.lastComposite.softCanvas;
+    const filename = `photobooth_${state.templateId}_${Date.now()}.png`;
+
+    // Prefer native Share sheet on iPad/Android so users can tap "Save Image" straight to Photos/Gallery
+    if (navigator.canShare && src.toBlob) {
+      try {
+        const blob = await new Promise((resolve) => src.toBlob(resolve, "image/png"));
+        if (blob) {
+          const file = new File([blob], filename, { type: "image/png" });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], title: state.config.eventTitle || "Photobooth" });
+            return;
+          }
+        }
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+
+    const a = document.createElement("a");
+    a.download = filename;
+    a.href = src.toDataURL("image/png");
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast("Foto tersimpan ke folder Download!");
+  }
+
+  // Settings Modal
+  async function openSettings() {
+    $("modal-settings").classList.remove("hidden");
+    await refreshPrinters();
+    $("cfg-eventTitle").value = state.config.eventTitle || "";
+    $("cfg-eventSubtitle").value = state.config.eventSubtitle || "";
+    $("cfg-openTime").value = state.config.openTime || "";
+    $("cfg-pillText").value = state.config.pillText || "";
+    $("cfg-footerText").value = state.config.footerText || "";
+    $("cfg-rulesBody").value = state.config.rulesBody || "";
+    $("cfg-countdownSec").value = state.config.countdownSec || 3;
+    $("cfg-copies").value = state.config.copies || 1;
+    $("cfg-mirrorCamera").checked = !!state.config.mirrorCamera;
+    $("cfg-autoPrint").checked = !!state.config.autoPrint;
+    if (state.serverInfo) {
+      $("info-kiosk-url").textContent = state.serverInfo.kioskUrl || "—";
+      $("info-dl-url").textContent = state.serverInfo.downloadBaseUrl || "—";
+    }
+  }
+
+  async function refreshPrinters() {
+    try {
+      const res = await fetch("/api/info");
+      const data = await res.json();
+      if (!data.ok) return;
+      state.serverInfo = data;
+      const sel = $("cfg-printerName");
+      sel.innerHTML = '<option value="">— Pilih Printer —</option>';
+      (data.printers || []).forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = p.name;
+        opt.textContent = p.name + (p.isSelphy ? " ★ SELPHY" : p.isDefault ? " (Default)" : "");
+        if (p.name === state.config.printerName) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    } catch (e) {}
+  }
+
+  async function saveSettings() {
+    const payload = {
+      eventTitle: $("cfg-eventTitle").value.trim() || "PHOTOBOOTH",
+      eventSubtitle: $("cfg-eventSubtitle").value.trim(),
+      openTime: $("cfg-openTime").value.trim(),
+      pillText: $("cfg-pillText").value.trim(),
+      footerText: $("cfg-footerText").value.trim(),
+      rulesBody: $("cfg-rulesBody").value.trim(),
+      printerName: $("cfg-printerName").value,
+      countdownSec: Number($("cfg-countdownSec").value) || 3,
+      copies: Number($("cfg-copies").value) || 1,
+      mirrorCamera: $("cfg-mirrorCamera").checked,
+      autoPrint: $("cfg-autoPrint").checked,
+    };
+    state.config = { ...state.config, ...payload };
+    state.printCopies = state.config.copies;
+    applyConfigToUI();
+    updatePrinterUI(state.serverInfo ? state.serverInfo.printers : []);
+    try {
+      await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      showToast("Pengaturan tersimpan!");
+    } catch (e) {
+      showToast("Tersimpan lokal (server offline).");
+    }
+    $("modal-settings").classList.add("hidden");
+    if (state.screen === "template") renderTemplateGrid();
+    if (state.screen === "result") renderFinalComposite(false);
+  }
+
+  // Gallery Modal
+  async function openGallery() {
+    $("modal-gallery").classList.remove("hidden");
+    const grid = $("gallery-grid");
+    grid.innerHTML = '<p class="muted">Memuat riwayat sesi…</p>';
+    try {
+      const res = await fetch("/api/sessions");
+      const data = await res.json();
+      if (!data.ok || !data.sessions.length) {
+        grid.innerHTML = '<p class="muted">Belum ada sesi foto tersimpan.</p>';
+        return;
+      }
+      grid.innerHTML = "";
+      data.sessions.forEach((s) => {
+        const card = document.createElement("div");
+        card.className = "gal-item";
+        card.innerHTML = `
+          <img src="${s.softUrl}" alt="${s.id}" />
+          <div class="gal-meta"><strong>${s.templateName}</strong><br/>${s.createdAt}</div>
+          <div class="gal-actions">
+            <button class="btn-secondary" data-qr="${s.downloadUrl}">QR</button>
+            <button class="btn-primary" data-reprint="${s.id}">Print</button>
+            <button class="btn-ghost" data-del="${s.id}">🗑</button>
+          </div>
+        `;
+        card.querySelector("[data-qr]").onclick = () => {
+          $("modal-qr-svg").innerHTML = renderQRSvg(s.downloadUrl, 210, 3);
+          $("modal-qr-url").textContent = s.downloadUrl;
+          $("modal-qr").classList.remove("hidden");
+        };
+        card.querySelector("[data-reprint]").onclick = async () => {
+          const r = await fetch("/api/print", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sessionId: s.id, printerName: state.config.printerName, copies: 1 }),
+          });
+          const d = await r.json();
+          showToast(d.ok ? "Berhasil dikirim ke printer!" : `Gagal: ${d.error}`, !d.ok);
+        };
+        card.querySelector("[data-del]").onclick = async () => {
+          await fetch(`/api/sessions/${s.id}`, { method: "DELETE" });
+          openGallery();
+        };
+        grid.appendChild(card);
+      });
+    } catch (e) {
+      grid.innerHTML = '<p class="muted">Gagal memuat galeri (server offline).</p>';
+    }
+  }
+
+  // Wire events
+  function bindEvents() {
+    $("btn-home").onclick = () => go("welcome");
+    $("btn-start").onclick = () => go("template");
+    $("btn-to-camera").onclick = () => go("camera");
+    document.querySelectorAll("[data-go]").forEach((b) => {
+      b.onclick = () => go(b.dataset.go);
+    });
+    document.querySelectorAll("[data-close]").forEach((b) => {
+      b.onclick = () => $(b.dataset.close).classList.add("hidden");
+    });
+
+    $("btn-capture").onclick = captureAllSequence;
+    $("btn-single-capture").onclick = captureSingleShot;
+    $("btn-retake-all").onclick = () => {
+      state.shots = new Array(getSelectedTemplate().shots).fill(null);
+      state.activeSlot = 0;
+      renderThumbs();
+      updateCameraActionState();
+    };
+    $("btn-to-result").onclick = () => go("result");
+    $("btn-back-cam").onclick = () => go("camera");
+    $("btn-new-session").onclick = () => {
+      state.shots = [];
+      state.activeSlot = 0;
+      state.currentSession = null;
+      go("template");
+    };
+
+    $("btn-retry-camera").onclick = startCamera;
+    $("btn-flip-cam").onclick = () => {
+      state.facingMode = state.facingMode === "user" ? "environment" : "user";
+      startCamera();
+    };
+    $("btn-mirror-toggle").onclick = () => {
+      state.config.mirrorCamera = !state.config.mirrorCamera;
+      applyConfigToUI();
+      $("camera-video").classList.toggle("mirror", !!state.config.mirrorCamera && state.facingMode === "user");
+    };
+
+    const openFile = () => $("file-input").click();
+    $("btn-upload-photo").onclick = openFile;
+    $("btn-upload-inline").onclick = openFile;
+    $("btn-demo-shots").onclick = makeDemoShots;
+    $("file-input").onchange = (e) => {
+      handleUploadedFiles(e.target.files);
+      e.target.value = "";
+    };
+
+    $("btn-view-soft").onclick = () => {
+      state.viewMode = "soft";
+      $("btn-view-soft").classList.add("active");
+      $("btn-view-sheet").classList.remove("active");
+      renderFinalComposite(false);
+    };
+    $("btn-view-sheet").onclick = () => {
+      state.viewMode = "sheet";
+      $("btn-view-sheet").classList.add("active");
+      $("btn-view-soft").classList.remove("active");
+      renderFinalComposite(false);
+    };
+
+    $("btn-copy-minus").onclick = () => {
+      state.printCopies = Math.max(1, state.printCopies - 1);
+      $("print-copies").textContent = String(state.printCopies);
+    };
+    $("btn-copy-plus").onclick = () => {
+      state.printCopies = Math.min(10, state.printCopies + 1);
+      $("print-copies").textContent = String(state.printCopies);
+    };
+    $("btn-print").onclick = triggerPrint;
+    $("btn-download-local").onclick = downloadLocalPng;
+
+    $("btn-open-settings").onclick = openSettings;
+    $("btn-refresh-printers").onclick = refreshPrinters;
+    $("btn-save-settings").onclick = saveSettings;
+    $("btn-open-gallery").onclick = openGallery;
+  }
+
+  bindEvents();
+  loadServerInfo();
+
+  // Register Service Worker for offline mode (works in Chrome, Edge, Safari, Firefox)
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    });
+  }
+})();
