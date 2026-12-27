@@ -5,6 +5,12 @@
   const { TEMPLATES, FILTERS, renderComposite } = window.BoothTemplates;
   const { renderQRSvg } = window.BoothQR;
 
+  // Free Supabase Cloud Storage (public read, anon insert-only for bucket "photos")
+  const SUPABASE_URL = "https://booogttmjhbbjyciipsb.supabase.co";
+  const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_g_s_JMrFBSYyTQdWTVQq4g_p66wzg5w";
+  const SUPABASE_BUCKET = "photos";
+  const CLOUD_DL_BASE = "https://pakfreshiden.github.io/capture-memory/dl.html?f=";
+
   const state = {
     screen: "welcome",
     serverInfo: null,
@@ -459,7 +465,9 @@
       b.onclick = () => {
         state.filterId = f.id;
         renderResultFilterChips();
-        renderFinalComposite(true);
+        renderFinalComposite(false);
+        $("btn-refresh-qr").classList.remove("hidden");
+        $("qr-status").textContent = "Filter diubah — klik Perbarui QR agar QR ikut terupdate.";
       };
       wrap.appendChild(b);
     });
@@ -480,51 +488,99 @@
     target.height = src.height;
     target.getContext("2d").drawImage(src, 0, 0);
 
-    if (triggerSave) saveSessionToServer(out);
+    if (triggerSave) {
+      $("btn-refresh-qr").classList.add("hidden");
+      saveSessionAndQr(out);
+    }
   }
 
-  async function saveSessionToServer(out) {
+  async function uploadToSupabaseCloud(canvas) {
+    const blob = await new Promise((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas export gagal"))), "image/png")
+    );
+    const id = Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
+    const filename = `cm_${id}.png`;
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${filename}`, {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+        "Content-Type": "image/png",
+        "x-upsert": "false",
+      },
+      body: blob,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`Upload cloud gagal (${res.status}): ${txt}`);
+    }
+    return {
+      filename,
+      downloadUrl: `${CLOUD_DL_BASE}${encodeURIComponent(filename)}`,
+    };
+  }
+
+  async function saveSessionAndQr(out) {
     const myToken = ++state.uploadToken;
-    $("qr-status").textContent = "Menyimpan & membuat QR…";
+    $("qr-status").textContent = "Membuat QR cloud…";
     $("qr-container").textContent = "⏳";
 
+    // 1) Upload to local server silently if running on the laptop bridge (for printing & gallery)
+    const localPromise = (async () => {
+      try {
+        const printDataUrl = out.printCanvas.toDataURL("image/png");
+        const softDataUrl = out.softCanvas === out.printCanvas ? printDataUrl : out.softCanvas.toDataURL("image/png");
+        const rawShots = state.shots.filter(Boolean).map((img) => img.src);
+        const res = await fetch("/api/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId: state.currentSession ? state.currentSession.id : "",
+            templateId: out.template.id,
+            templateName: out.template.name,
+            eventTitle: state.config.eventTitle,
+            filterName: out.filter.name,
+            printDataUrl,
+            softDataUrl,
+            rawShots,
+          }),
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data && data.ok) {
+          state.currentSession = data.session;
+          return data.session;
+        }
+      } catch (e) {}
+      return null;
+    })();
+
+    // 2) Upload soft file to Supabase Cloud so QR works on ANY phone with 4G/5G/different Wi-Fi
     try {
-      const printDataUrl = out.printCanvas.toDataURL("image/png");
-      const softDataUrl = out.softCanvas === out.printCanvas ? printDataUrl : out.softCanvas.toDataURL("image/png");
-      const rawShots = state.shots.filter(Boolean).map((img) => img.src);
-
-      const res = await fetch("/api/save", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionId: state.currentSession ? state.currentSession.id : "",
-          templateId: out.template.id,
-          templateName: out.template.name,
-          eventTitle: state.config.eventTitle,
-          filterName: out.filter.name,
-          printDataUrl,
-          softDataUrl,
-          rawShots,
-        }),
-      });
-      const data = await res.json();
+      const cloud = await uploadToSupabaseCloud(out.softCanvas);
       if (myToken !== state.uploadToken) return;
-      if (!data.ok) throw new Error(data.error || "Gagal menyimpan");
-
-      state.currentSession = data.session;
-      const dlUrl = data.session.downloadUrl;
-      $("qr-container").innerHTML = renderQRSvg(dlUrl, 132, 3);
-      $("qr-url").textContent = dlUrl;
-      $("qr-status").textContent = "Scan QR dengan kamera HP untuk download!";
-
-      if (state.config.autoPrint && !data.session.printed) {
+      $("qr-container").innerHTML = renderQRSvg(cloud.downloadUrl, 132, 3);
+      $("qr-url").textContent = cloud.downloadUrl;
+      $("qr-status").textContent = "Scan QR dengan HP mana saja (4G/5G/Wi-Fi)!";
+      const localSession = await localPromise;
+      if (localSession && state.config.autoPrint && !localSession.printed) {
         triggerPrint();
       }
-    } catch (err) {
+      return;
+    } catch (cloudErr) {
+      // Fallback to local LAN QR if cloud unavailable (e.g., offline hotspot)
+      const localSession = await localPromise;
       if (myToken !== state.uploadToken) return;
-      $("qr-status").textContent = "Server lokal tidak aktif — tetap bisa Download PNG.";
-      $("qr-container").textContent = "OFFLINE";
-      $("qr-url").textContent = "Jalankan start.bat di laptop.";
+      if (localSession && localSession.downloadUrl) {
+        $("qr-container").innerHTML = renderQRSvg(localSession.downloadUrl, 132, 3);
+        $("qr-url").textContent = localSession.downloadUrl;
+        $("qr-status").textContent = "QR Lokal (Wi-Fi sama) — cloud offline.";
+        if (state.config.autoPrint && !localSession.printed) triggerPrint();
+      } else {
+        $("qr-container").textContent = "OFFLINE";
+        $("qr-url").textContent = "—";
+        $("qr-status").textContent = "Tidak ada internet — pakai tombol Simpan Langsung di atas.";
+      }
     }
   }
 
@@ -781,6 +837,12 @@
     };
     $("btn-print").onclick = triggerPrint;
     $("btn-download-local").onclick = downloadLocalPng;
+    $("btn-refresh-qr").onclick = () => {
+      if (state.lastComposite) {
+        $("btn-refresh-qr").classList.add("hidden");
+        saveSessionAndQr(state.lastComposite);
+      }
+    };
 
     $("btn-open-settings").onclick = openSettings;
     $("btn-refresh-printers").onclick = refreshPrinters;

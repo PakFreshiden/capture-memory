@@ -125,28 +125,29 @@
           </div>
 
           <div class="panel">
-            <h3>2. Cetak Foto</h3>
-            <div class="print-row">
+            <h3>2. Simpan / Cetak Foto</h3>
+            <button id="btn-download-local" class="btn-cta small-cta">⬇ Simpan Langsung ke Device (Tanpa QR)</button>
+            <div class="print-row" style="margin-top:12px;">
               <div class="copies-control">
-                <span>Jumlah:</span>
+                <span>Print Copy:</span>
                 <button id="btn-copy-minus" class="qty-btn">−</button>
                 <strong id="print-copies">1</strong>
                 <button id="btn-copy-plus" class="qty-btn">+</button>
               </div>
               <span id="print-target-label" class="muted small">Printer: —</span>
             </div>
-            <button id="btn-print" class="btn-cta small-cta">🖨 Print ke SELPHY CP800</button>
-            <button id="btn-download-local" class="btn-secondary full-w">⬇ Simpan PNG ke HP / iPad</button>
+            <button id="btn-print" class="btn-secondary full-w">🖨 Print ke SELPHY CP800 (via Laptop)</button>
           </div>
 
           <div class="panel qr-panel">
-            <h3>3. Scan QR Soft File</h3>
+            <h3>3. QR Soft File (Scan dari HP Mana Saja)</h3>
             <div class="qr-box">
               <div id="qr-container" class="qr-svg">Menyiapkan QR…</div>
               <div class="qr-info">
-                <p id="qr-status">Mengunggah hasil ke server lokal…</p>
+                <p id="qr-status">Mengunggah ke cloud gratis…</p>
                 <code id="qr-url" class="qr-url">—</code>
-                <span class="muted small">Pastikan HP terhubung ke Wi-Fi yang sama.</span>
+                <button id="btn-refresh-qr" class="btn-secondary hidden" style="padding:7px 10px;font-size:12px;" type="button">🔄 Perbarui QR (Filter Baru)</button>
+                <span class="muted small">Bisa discan pakai kuota 4G/5G/Wi-Fi beda.</span>
               </div>
             </div>
           </div>

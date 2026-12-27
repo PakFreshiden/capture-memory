@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Capture Memory — Download Foto</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: linear-gradient(160deg, #0b1220 0%, #16243d 60%, #0f172a 100%);
+    color: #f8fafc;
+    min-height: 100vh;
+    padding: 24px 16px 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .card {
+    width: 100%;
+    max-width: 440px;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 24px;
+    padding: 22px;
+    text-align: center;
+    backdrop-filter: blur(16px);
+    box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+  }
+  .badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(56,189,248,0.18);
+    color: #7dd3fc;
+    margin-bottom: 8px;
+  }
+  h1 { font-size: 24px; font-weight: 900; letter-spacing: 0.03em; margin-bottom: 14px; }
+  .preview {
+    width: 100%;
+    max-height: 62vh;
+    object-fit: contain;
+    border-radius: 14px;
+    background: #020617;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.45);
+    margin-bottom: 16px;
+  }
+  .btn-primary, .btn-secondary {
+    display: block;
+    width: 100%;
+    padding: 15px 18px;
+    border-radius: 14px;
+    font-size: 15px;
+    font-weight: 800;
+    text-decoration: none;
+    cursor: pointer;
+    border: none;
+    margin-bottom: 10px;
+    font-family: inherit;
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, #38bdf8 0%, #2563eb 100%);
+    color: #ffffff;
+    box-shadow: 0 10px 24px rgba(37,99,235,0.35);
+  }
+  .btn-secondary {
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.18);
+    color: #e2e8f0;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .hint { font-size: 12px; color: #94a3b8; line-height: 1.5; margin-top: 6px; }
+  .err { color: #fca5a5; font-size: 14px; padding: 20px 0; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">SOFT FILE HD</div>
+    <h1>CAPTURE MEMORY</h1>
+    <div id="content">
+      <img id="preview" class="preview" alt="Hasil Photobooth" />
+      <button id="btn-share" class="btn-primary" type="button">💾 Simpan ke Galeri / Bagikan</button>
+      <a id="btn-dl" class="btn-secondary" download="capture_memory.png">⬇ Download ke Folder HP</a>
+      <p class="hint">Android/Chrome: langsung masuk folder <strong>Downloads</strong>.<br/>iPhone/iPad: tap tombol biru → <strong>Save Image</strong> (atau tekan &amp; tahan foto).</p>
+    </div>
+    <div id="error" class="err" style="display:none;">Foto tidak ditemukan atau link tidak valid.</div>
+  </div>
+  <script>
+    const SUPABASE_BASE = "https://booogttmjhbbjyciipsb.supabase.co/storage/v1/object/public/photos/";
+    const params = new URLSearchParams(location.search);
+    const fileParam = (params.get("f") || "").trim();
+    const valid = /^[a-zA-Z0-9._-]{3,80}\.(png|jpg|jpeg|webp)$/i.test(fileParam);
+
+    if (!valid) {
+      document.getElementById("content").style.display = "none";
+      document.getElementById("error").style.display = "block";
+    } else {
+      const fileUrl = SUPABASE_BASE + encodeURIComponent(fileParam);
+      const preview = document.getElementById("preview");
+      const dlBtn = document.getElementById("btn-dl");
+      preview.src = fileUrl;
+      dlBtn.href = fileUrl + "?download=" + encodeURIComponent(fileParam);
+      dlBtn.setAttribute("download", fileParam);
+
+      document.getElementById("btn-share").addEventListener("click", async () => {
+        try {
+          const res = await fetch(fileUrl);
+          const blob = await res.blob();
+          const file = new File([blob], fileParam, { type: blob.type || "image/png" });
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], title: "Capture Memory" });
+            return;
+          }
+        } catch (e) {
+          if (e && e.name === "AbortError") return;
+        }
+        const a = document.createElement("a");
+        a.href = fileUrl + "?download=" + encodeURIComponent(fileParam);
+        a.download = fileParam;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      });
+    }
+  </script>
+</body>
+</html>
