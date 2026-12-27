@@ -4,6 +4,7 @@
 
   const { TEMPLATES, FILTERS, renderComposite } = window.BoothTemplates;
   const { renderQRSvg } = window.BoothQR;
+  const { encodeCanvasesToBlob } = window.BoothGIF;
 
   // Free Supabase Cloud Storage (public read, anon insert-only for bucket "photos")
   const SUPABASE_URL = "https://booogttmjhbbjyciipsb.supabase.co";
@@ -24,7 +25,7 @@
       rulesBody: "Strike a pose, smile bright & scan the QR code to save your digital memories!",
       printerName: "",
       copies: 1,
-      countdownSec: 3,
+      countdownSec: 5,
       mirrorCamera: true,
       autoPrint: false,
     },
@@ -33,9 +34,12 @@
     facingMode: "user",
     stream: null,
     shots: [], // Array of Image elements or null
+    liveFrames: [], // Array of arrays of burst Image frames per slot
+    liveGifBlob: null,
+    liveGifUrl: null,
     activeSlot: 0,
     isCapturing: false,
-    viewMode: "soft", // "soft" or "sheet"
+    viewMode: "soft", // "soft", "gif", or "sheet"
     lastComposite: null,
     currentSession: null,
     uploadToken: 0,
@@ -224,6 +228,7 @@
     const needed = getSelectedTemplate().shots;
     if (state.shots.length !== needed) {
       state.shots = new Array(needed).fill(null);
+      state.liveFrames = Array.from({ length: needed }, () => []);
       state.activeSlot = 0;
     }
   }
@@ -316,12 +321,19 @@
     $("btn-single-capture").disabled = state.isCapturing;
   }
 
-  function captureVideoFrame() {
+  function captureVideoFrame(maxDim = 0, quality = 0.92) {
     const video = $("camera-video");
     if (!video || !video.videoWidth) return null;
+    let cw = video.videoWidth;
+    let ch = video.videoHeight;
+    if (maxDim > 0 && Math.max(cw, ch) > maxDim) {
+      const r = maxDim / Math.max(cw, ch);
+      cw = Math.round(cw * r);
+      ch = Math.round(ch * r);
+    }
     const c = document.createElement("canvas");
-    c.width = video.videoWidth;
-    c.height = video.videoHeight;
+    c.width = cw;
+    c.height = ch;
     const ctx = c.getContext("2d");
     const shouldMirror = !!state.config.mirrorCamera && state.facingMode === "user";
     if (shouldMirror) {
@@ -330,30 +342,51 @@
     }
     ctx.drawImage(video, 0, 0, c.width, c.height);
     const img = new Image();
-    img.src = c.toDataURL("image/jpeg", 0.92);
+    img.src = c.toDataURL("image/jpeg", quality);
     return img;
   }
 
   async function runCountdownAndShoot(slotIdx) {
     const overlay = $("countdown-overlay");
-    const secs = Math.max(1, Number(state.config.countdownSec) || 3);
+    const secs = Math.max(1, Number(state.config.countdownSec) || 5);
+    const burst = [];
+    let burstTimer = null;
+
+    const grabBurst = () => {
+      if (burst.length >= 6) return;
+      const bf = captureVideoFrame(480, 0.72);
+      if (bf) burst.push(bf);
+    };
+
     overlay.classList.remove("hidden");
     for (let s = secs; s >= 1; s--) {
       overlay.textContent = String(s);
       playBeep(s === 1 ? 1100 : 760, 0.08);
+      // Start Live burst capture during the last ~1.8 seconds before shutter!
+      if (s === 2 && !burstTimer) {
+        grabBurst();
+        burstTimer = setInterval(grabBurst, 260);
+      }
       await new Promise((r) => setTimeout(r, 900));
     }
+    // Capture final shutter frame + clear burst timer
+    if (burstTimer) clearInterval(burstTimer);
     overlay.classList.add("hidden");
     triggerFlash();
     playShutter();
 
-    const frame = captureVideoFrame();
+    const frame = captureVideoFrame(0, 0.92);
     if (!frame) {
       showToast("Kamera belum siap — gunakan Upload Foto atau Demo.", true);
       return false;
     }
-    await new Promise((r) => { frame.onload = r; setTimeout(r, 150); });
+    await new Promise((r) => { frame.onload = r; setTimeout(r, 180); });
+    // Ensure final crisp shot is also appended as last Live frame
+    const finalSmall = captureVideoFrame(480, 0.75) || frame;
+    burst.push(finalSmall);
+
     state.shots[slotIdx] = frame;
+    state.liveFrames[slotIdx] = burst;
     renderThumbs();
     updateCameraActionState();
     return true;
@@ -484,9 +517,19 @@
 
     const src = state.viewMode === "sheet" ? out.printCanvas : out.softCanvas;
     const target = $("result-canvas");
+    const gifImg = $("result-gif-preview");
     target.width = src.width;
     target.height = src.height;
     target.getContext("2d").drawImage(src, 0, 0);
+
+    if (state.viewMode === "gif" && state.liveGifUrl) {
+      target.classList.add("hidden");
+      gifImg.src = state.liveGifUrl;
+      gifImg.classList.remove("hidden");
+    } else {
+      gifImg.classList.add("hidden");
+      target.classList.remove("hidden");
+    }
 
     if (triggerSave) {
       $("btn-refresh-qr").classList.add("hidden");
@@ -494,18 +537,61 @@
     }
   }
 
-  async function uploadToSupabaseCloud(canvas) {
-    const blob = await new Promise((resolve, reject) =>
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas export gagal"))), "image/png")
+  async function buildLiveGif(out) {
+    // Generate compact boomerang Live GIF strip using captured burst frames per slot
+    const tpl = out.template;
+    const slotCount = tpl.shots;
+    const frameCount = Math.max(
+      1,
+      ...state.liveFrames.slice(0, slotCount).map((arr) => (arr && arr.length ? arr.length : 1))
     );
+    // Boomerang sequence: 0,1,2..n-1,n-2..1 (or single subtle pulse if only static uploaded photos)
+    let indices = [];
+    if (frameCount > 1) {
+      for (let i = 0; i < frameCount; i++) indices.push(i);
+      for (let i = frameCount - 2; i >= 1; i--) indices.push(i);
+    } else {
+      indices = [0];
+    }
+
+    const scale = tpl.isStrip ? 0.45 : 0.34; // 270x810 strip or 408x612 card (fast & compact!)
+    const canvases = [];
+    for (const fi of indices) {
+      const frameShots = [];
+      for (let s = 0; s < slotCount; s++) {
+        const arr = state.liveFrames[s];
+        if (arr && arr.length > 0) {
+          const picked = arr[Math.min(fi, arr.length - 1)];
+          frameShots.push(picked && picked.complete && picked.naturalWidth ? picked : state.shots[s]);
+        } else {
+          frameShots.push(state.shots[s]);
+        }
+      }
+      const comp = renderComposite(tpl.id, frameShots, {
+        filterId: out.filter.id,
+        config: state.config,
+        mirror: false,
+      });
+      const small = document.createElement("canvas");
+      small.width = Math.round(comp.softCanvas.width * scale);
+      small.height = Math.round(comp.softCanvas.height * scale);
+      small.getContext("2d").drawImage(comp.softCanvas, 0, 0, small.width, small.height);
+      canvases.push(small);
+    }
+    // Wait briefly so UI stays responsive on iPad
+    await new Promise((r) => setTimeout(r, 20));
+    return encodeCanvasesToBlob(canvases, 210);
+  }
+
+  async function uploadBlobToSupabase(blob, ext, contentType) {
     const id = Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
-    const filename = `cm_${id}.png`;
+    const filename = `cm_${id}.${ext}`;
     const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${filename}`, {
       method: "POST",
       headers: {
         apikey: SUPABASE_PUBLISHABLE_KEY,
         Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
-        "Content-Type": "image/png",
+        "Content-Type": contentType,
         "x-upsert": "false",
       },
       body: blob,
@@ -514,16 +600,36 @@
       const txt = await res.text().catch(() => "");
       throw new Error(`Upload cloud gagal (${res.status}): ${txt}`);
     }
-    return {
-      filename,
-      downloadUrl: `${CLOUD_DL_BASE}${encodeURIComponent(filename)}`,
-    };
+    return filename;
   }
 
   async function saveSessionAndQr(out) {
     const myToken = ++state.uploadToken;
-    $("qr-status").textContent = "Membuat QR cloud…";
+    $("qr-status").textContent = "Membuat Live GIF & QR cloud…";
     $("qr-container").textContent = "⏳";
+    const gifBtn = $("btn-download-gif");
+    gifBtn.disabled = true;
+    gifBtn.textContent = "🎞 Membuat Live GIF…";
+
+    // Build Live GIF in browser (works 100% offline!)
+    let gifBlob = null;
+    try {
+      gifBlob = await buildLiveGif(out);
+      if (myToken !== state.uploadToken) return;
+      if (state.liveGifUrl) URL.revokeObjectURL(state.liveGifUrl);
+      state.liveGifBlob = gifBlob;
+      state.liveGifUrl = URL.createObjectURL(gifBlob);
+      gifBtn.disabled = false;
+      gifBtn.textContent = "🎞 Simpan Live GIF ke Device";
+      if (state.viewMode === "gif") {
+        $("result-canvas").classList.add("hidden");
+        const gp = $("result-gif-preview");
+        gp.src = state.liveGifUrl;
+        gp.classList.remove("hidden");
+      }
+    } catch (e) {
+      gifBtn.textContent = "🎞 GIF tidak tersedia";
+    }
 
     // 1) Upload to local server silently if running on the laptop bridge (for printing & gallery)
     const localPromise = (async () => {
@@ -555,13 +661,22 @@
       return null;
     })();
 
-    // 2) Upload soft file to Supabase Cloud so QR works on ANY phone with 4G/5G/different Wi-Fi
+    // 2) Upload PNG + Live GIF to Supabase Cloud so QR gives BOTH from any phone!
     try {
-      const cloud = await uploadToSupabaseCloud(out.softCanvas);
+      const pngBlob = await new Promise((resolve, reject) =>
+        out.softCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas export gagal"))), "image/png")
+      );
+      const [pngName, gifName] = await Promise.all([
+        uploadBlobToSupabase(pngBlob, "png", "image/png"),
+        gifBlob ? uploadBlobToSupabase(gifBlob, "gif", "image/gif").catch(() => null) : Promise.resolve(null),
+      ]);
       if (myToken !== state.uploadToken) return;
-      $("qr-container").innerHTML = renderQRSvg(cloud.downloadUrl, 132, 3);
-      $("qr-url").textContent = cloud.downloadUrl;
-      $("qr-status").textContent = "Scan QR dengan HP mana saja (4G/5G/Wi-Fi)!";
+      const dlUrl = `${CLOUD_DL_BASE}${encodeURIComponent(pngName)}${gifName ? `&g=${encodeURIComponent(gifName)}` : ""}`;
+      $("qr-container").innerHTML = renderQRSvg(dlUrl, 132, 3);
+      $("qr-url").textContent = dlUrl;
+      $("qr-status").textContent = gifName
+        ? "Scan QR untuk download Foto HD + Live GIF!"
+        : "Scan QR dengan HP mana saja (4G/5G/Wi-Fi)!";
       const localSession = await localPromise;
       if (localSession && state.config.autoPrint && !localSession.printed) {
         triggerPrint();
@@ -579,9 +694,36 @@
       } else {
         $("qr-container").textContent = "OFFLINE";
         $("qr-url").textContent = "—";
-        $("qr-status").textContent = "Tidak ada internet — pakai tombol Simpan Langsung di atas.";
+        $("qr-status").textContent = "Tidak ada internet — pakai tombol Simpan Foto & Live GIF di atas.";
       }
     }
+  }
+
+  async function downloadLiveGif() {
+    if (!state.liveGifBlob) {
+      showToast("Live GIF masih diproses…", true);
+      return;
+    }
+    const filename = `capture_memory_${state.templateId}_${Date.now()}.gif`;
+    if (navigator.canShare) {
+      try {
+        const file = new File([state.liveGifBlob], filename, { type: "image/gif" });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: "Capture Memory Live GIF" });
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    const url = state.liveGifUrl || URL.createObjectURL(state.liveGifBlob);
+    const a = document.createElement("a");
+    a.download = filename;
+    a.href = url;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast("Live GIF tersimpan ke folder Download!");
   }
 
   async function triggerPrint() {
@@ -781,6 +923,7 @@
     $("btn-single-capture").onclick = captureSingleShot;
     $("btn-retake-all").onclick = () => {
       state.shots = new Array(getSelectedTemplate().shots).fill(null);
+      state.liveFrames = Array.from({ length: getSelectedTemplate().shots }, () => []);
       state.activeSlot = 0;
       renderThumbs();
       updateCameraActionState();
@@ -789,6 +932,9 @@
     $("btn-back-cam").onclick = () => go("camera");
     $("btn-new-session").onclick = () => {
       state.shots = [];
+      state.liveFrames = [];
+      state.liveGifBlob = null;
+      if (state.liveGifUrl) { URL.revokeObjectURL(state.liveGifUrl); state.liveGifUrl = null; }
       state.activeSlot = 0;
       state.currentSession = null;
       go("template");
@@ -817,6 +963,14 @@
     $("btn-view-soft").onclick = () => {
       state.viewMode = "soft";
       $("btn-view-soft").classList.add("active");
+      $("btn-view-gif").classList.remove("active");
+      $("btn-view-sheet").classList.remove("active");
+      renderFinalComposite(false);
+    };
+    $("btn-view-gif").onclick = () => {
+      state.viewMode = "gif";
+      $("btn-view-gif").classList.add("active");
+      $("btn-view-soft").classList.remove("active");
       $("btn-view-sheet").classList.remove("active");
       renderFinalComposite(false);
     };
@@ -824,6 +978,7 @@
       state.viewMode = "sheet";
       $("btn-view-sheet").classList.add("active");
       $("btn-view-soft").classList.remove("active");
+      $("btn-view-gif").classList.remove("active");
       renderFinalComposite(false);
     };
 
@@ -837,6 +992,7 @@
     };
     $("btn-print").onclick = triggerPrint;
     $("btn-download-local").onclick = downloadLocalPng;
+    $("btn-download-gif").onclick = downloadLiveGif;
     $("btn-refresh-qr").onclick = () => {
       if (state.lastComposite) {
         $("btn-refresh-qr").classList.add("hidden");

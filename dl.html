@@ -84,8 +84,9 @@
     <h1>CAPTURE MEMORY</h1>
     <div id="content">
       <img id="preview" class="preview" alt="Hasil Photobooth" />
-      <button id="btn-share" class="btn-primary" type="button">💾 Simpan ke Galeri / Bagikan</button>
-      <a id="btn-dl" class="btn-secondary" download="capture_memory.png">⬇ Download ke Folder HP</a>
+      <button id="btn-share" class="btn-primary" type="button">💾 Simpan Foto ke Galeri</button>
+      <a id="btn-dl" class="btn-secondary" download="capture_memory.png">⬇ Download Foto (PNG)</a>
+      <button id="btn-dl-gif" class="btn-secondary" type="button" style="display:none;">🎞 Download Live GIF</button>
       <p class="hint">Android/Chrome: langsung masuk folder <strong>Downloads</strong>.<br/>iPhone/iPad: tap tombol biru → <strong>Save Image</strong> (atau tekan &amp; tahan foto).<br/>Link &amp; foto otomatis terhapus setelah <strong>24 jam</strong>.</p>
     </div>
     <div id="error" class="err" style="display:none;">Foto sudah kedaluwarsa (lewat 24 jam) atau link tidak valid.</div>
@@ -94,7 +95,9 @@
     const SUPABASE_BASE = "https://booogttmjhbbjyciipsb.supabase.co/storage/v1/object/public/photos/";
     const params = new URLSearchParams(location.search);
     const fileParam = (params.get("f") || "").trim();
+    const gifParam = (params.get("g") || "").trim();
     const valid = /^[a-zA-Z0-9._-]{3,80}\.(png|jpg|jpeg|webp)$/i.test(fileParam);
+    const validGif = /^[a-zA-Z0-9._-]{3,80}\.gif$/i.test(gifParam);
 
     if (!valid) {
       document.getElementById("content").style.display = "none";
@@ -110,6 +113,31 @@
       preview.src = fileUrl;
       dlBtn.href = fileUrl + "?download=" + encodeURIComponent(fileParam);
       dlBtn.setAttribute("download", fileParam);
+
+      if (validGif) {
+        const gifUrl = SUPABASE_BASE + encodeURIComponent(gifParam);
+        const gifBtn = document.getElementById("btn-dl-gif");
+        gifBtn.style.display = "block";
+        gifBtn.addEventListener("click", async () => {
+          try {
+            const res = await fetch(gifUrl);
+            const blob = await res.blob();
+            const file = new File([blob], gifParam, { type: "image/gif" });
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+              await navigator.share({ files: [file], title: "Capture Memory Live GIF" });
+              return;
+            }
+          } catch (e) {
+            if (e && e.name === "AbortError") return;
+          }
+          const a = document.createElement("a");
+          a.href = gifUrl + "?download=" + encodeURIComponent(gifParam);
+          a.download = gifParam;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        });
+      }
 
       document.getElementById("btn-share").addEventListener("click", async () => {
         try {

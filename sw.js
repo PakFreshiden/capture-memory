@@ -1,10 +1,11 @@
-const CACHE_NAME = "capture-memory-v6";
+const CACHE_NAME = "capture-memory-v7";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./dl.html",
   "./styles.css",
   "./qr.js",
+  "./gif.js",
   "./templates.js",
   "./app.js",
   "./manifest.json",
