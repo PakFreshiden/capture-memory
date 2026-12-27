@@ -86,9 +86,9 @@
       <img id="preview" class="preview" alt="Hasil Photobooth" />
       <button id="btn-share" class="btn-primary" type="button">💾 Simpan ke Galeri / Bagikan</button>
       <a id="btn-dl" class="btn-secondary" download="capture_memory.png">⬇ Download ke Folder HP</a>
-      <p class="hint">Android/Chrome: langsung masuk folder <strong>Downloads</strong>.<br/>iPhone/iPad: tap tombol biru → <strong>Save Image</strong> (atau tekan &amp; tahan foto).</p>
+      <p class="hint">Android/Chrome: langsung masuk folder <strong>Downloads</strong>.<br/>iPhone/iPad: tap tombol biru → <strong>Save Image</strong> (atau tekan &amp; tahan foto).<br/>Link &amp; foto otomatis terhapus setelah <strong>24 jam</strong>.</p>
     </div>
-    <div id="error" class="err" style="display:none;">Foto tidak ditemukan atau link tidak valid.</div>
+    <div id="error" class="err" style="display:none;">Foto sudah kedaluwarsa (lewat 24 jam) atau link tidak valid.</div>
   </div>
   <script>
     const SUPABASE_BASE = "https://booogttmjhbbjyciipsb.supabase.co/storage/v1/object/public/photos/";
@@ -103,6 +103,10 @@
       const fileUrl = SUPABASE_BASE + encodeURIComponent(fileParam);
       const preview = document.getElementById("preview");
       const dlBtn = document.getElementById("btn-dl");
+      preview.onerror = () => {
+        document.getElementById("content").style.display = "none";
+        document.getElementById("error").style.display = "block";
+      };
       preview.src = fileUrl;
       dlBtn.href = fileUrl + "?download=" + encodeURIComponent(fileParam);
       dlBtn.setAttribute("download", fileParam);
