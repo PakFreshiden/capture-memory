@@ -16,6 +16,26 @@
 
   const TEMPLATES = [
     {
+      id: "ica-sour-strip",
+      name: "Annisa Level Up 25",
+      subtitle: "2×6 SOUR Strip • 4 Foto",
+      shots: 4,
+      isStrip: true,
+      accent: "#a855f7",
+      previewBg: "repeating-linear-gradient(90deg,#b79fd6 0,#b79fd6 16px,#a184c9 16px,#a184c9 32px)",
+      render: drawIcaSourStrip,
+    },
+    {
+      id: "ica-lace-strip",
+      name: "Annisa Purple Lace",
+      subtitle: "2×6 Lace Strip • 4 Foto",
+      shots: 4,
+      isStrip: true,
+      accent: "#d8b4fe",
+      previewBg: "repeating-linear-gradient(90deg,#7c5c9c 0,#7c5c9c 16px,#6a4c8a 16px,#6a4c8a 32px)",
+      render: drawIcaLaceStrip,
+    },
+    {
       id: "y2k-strip",
       name: "Y2K Cyber Blue",
       subtitle: "2×6 Strip • 4 Foto",
@@ -813,6 +833,236 @@
     ctx.fillText(cfg.footerText || "SAVE_TO_DISK // MEMORIES", 78, 1676);
 
     drawBarcode(ctx, 840, 1598, 286, 114, "2026 0406 8891", "#f6f5f0", "#111111");
+  }
+
+  // 6) Annisa Level Up 25 — SOUR & GUTS Pop-Punk Scrapbook 2x6 Strip (600x1800)
+  function drawIcaSourStrip(ctx, photos, opts) {
+    const W = 600, H = 1800;
+    const { filterObj, mirror } = opts;
+
+    // Lilac vertical stripes
+    for (let x = 0; x < W; x += 48) {
+      ctx.fillStyle = Math.floor(x / 48) % 2 === 0 ? "#b79fd6" : "#a184c9";
+      ctx.fillRect(x, 0, 48, H);
+    }
+
+    // Subtle paper grain border
+    ctx.strokeStyle = "#f5efff";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, W - 6, H - 6);
+
+    // Ransom-note tile helper
+    const drawRansomRow = (items, cy) => {
+      const tileW = 54, tileH = 60, gap = 8;
+      const totalW = items.length * tileW + (items.length - 1) * gap;
+      let sx = (W - totalW) / 2;
+      items.forEach(([ch, style, rot]) => {
+        if (ch === " ") { sx += 24; return; }
+        ctx.save();
+        ctx.translate(sx + tileW / 2, cy);
+        ctx.rotate((rot * Math.PI) / 180);
+        ctx.fillStyle = "rgba(25,10,45,0.48)";
+        ctx.fillRect(-tileW / 2 + 4, -tileH / 2 + 5, tileW, tileH);
+        ctx.fillStyle = style === "d" ? "#1d1030" : style === "l" ? "#f8f5ff" : "#d6c3f0";
+        ctx.fillRect(-tileW / 2, -tileH / 2, tileW, tileH);
+        ctx.fillStyle = style === "d" ? "#ffffff" : "#1d1030";
+        ctx.font = "900 42px Impact, 'Arial Black', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(ch, 0, 2);
+        ctx.restore();
+        sx += tileW + gap;
+      });
+    };
+
+    drawRansomRow([["H","d",-5],["A","l",3],["P","d",-3],["P","l",4],["Y","d",-4]], 78);
+    drawRansomRow([["L","l",-3],["E","d",2],["V","p",-4],["E","d",3],["L","l",-2],[" ","d",0],["U","d",4],["P","p",-5],["!","l",5]], 152);
+
+    // Purple name tag
+    ctx.save();
+    ctx.translate(W / 2, 224);
+    ctx.rotate(-0.025);
+    ctx.fillStyle = "rgba(29,16,48,0.45)";
+    ctx.fillRect(-156, -28, 320, 64);
+    ctx.fillStyle = "#5b3b8c";
+    ctx.fillRect(-162, -34, 320, 64);
+    ctx.strokeStyle = "#f5efff";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-162, -34, 320, 64);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 21px 'Courier New', monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("ANNISA FITRI", -2, -11);
+    ctx.fillText("KHOIRIYAH", -2, 14);
+    ctx.restore();
+
+    // Washi tape helper
+    const drawTape = (tx, ty, tw, th, deg) => {
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.rotate((deg * Math.PI) / 180);
+      ctx.fillStyle = "rgba(216,180,254,0.72)";
+      ctx.fillRect(-tw / 2, -th / 2, tw, th);
+      ctx.strokeStyle = "rgba(255,255,255,0.45)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-tw / 2, -th / 2, tw, th);
+      ctx.restore();
+    };
+
+    // 4 Photo frames [01]–[04]
+    const slotYs = [286, 632, 978, 1324];
+    const slotH = 318;
+    slotYs.forEach((sy, i) => {
+      ctx.save();
+      ctx.fillStyle = "rgba(29,16,48,0.3)";
+      ctx.fillRect(40, sy + 8, 528, slotH);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(32, sy, 536, slotH);
+      drawImageCover(ctx, photos[i], 46, sy + 14, 508, slotH - 28, filterObj, 0, mirror);
+
+      // [01]..[04] badge
+      ctx.fillStyle = "rgba(255,255,255,0.9)";
+      ctx.fillRect(56, sy + 24, 52, 26);
+      ctx.fillStyle = "#2b1447";
+      ctx.font = "bold 17px 'Courier New', monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`[0${i + 1}]`, 82, sy + 38);
+      ctx.restore();
+
+      if (i === 0) drawTape(48, sy + 8, 96, 26, -26);
+      if (i === 1) drawTape(552, sy + 8, 96, 26, 24);
+      if (i === 2) drawTape(48, sy + 8, 96, 26, -22);
+      if (i === 3) drawTape(550, sy + slotH - 8, 96, 26, -24);
+    });
+
+    // Simple crisp vector stars & stickers
+    const drawStar = (cx, cy, r, fill = "#ffffff") => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const rad = i % 2 === 0 ? r : r * 0.45;
+        const a = (i * Math.PI) / 5 - Math.PI / 2;
+        if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      }
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = "#2b1447";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+    };
+    drawStar(54, 48, 22, "#e9d5ff");
+    drawStar(548, 128, 18, "#ffffff");
+    drawStar(28, 860, 20, "#f3e8ff");
+    drawStar(566, 1180, 22, "#e9d5ff");
+    drawStar(58, 1712, 20, "#d8b4fe");
+    drawStar(544, 1700, 16, "#ffffff");
+
+    // Decorative corner stickers
+    ctx.save();
+    ctx.font = "44px 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("🦋", 536, 56);
+    ctx.fillText("💜", 554, 212);
+    ctx.fillText("📼", 548, 276);
+    ctx.fillText("💋", 56, 250);
+    ctx.restore();
+
+    // Footer
+    ctx.save();
+    ctx.font = "900 48px Impact, 'Arial Black', sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.lineWidth = 6; ctx.strokeStyle = "#2b1447";
+    ctx.strokeText("LEVEL UP 25", W / 2, 1706);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText("LEVEL UP 25", W / 2, 1706);
+    ctx.font = "bold 24px 'Courier New', monospace";
+    ctx.fillStyle = "#f5efff";
+    ctx.fillText("2026", W / 2, 1754);
+    ctx.restore();
+  }
+
+  // 7) Annisa Purple Lace — Vintage Coquette 2x6 Strip (600x1800)
+  function drawIcaLaceStrip(ctx, photos, opts) {
+    const W = 600, H = 1800;
+    const { filterObj, mirror } = opts;
+
+    // Deep plum vertical stripes
+    for (let x = 0; x < W; x += 44) {
+      ctx.fillStyle = Math.floor(x / 44) % 2 === 0 ? "#7c5c9c" : "#6a4c8a";
+      ctx.fillRect(x, 0, 44, H);
+    }
+
+    // Scalloped white lace borders left & right
+    ctx.fillStyle = "rgba(255,255,255,0.88)";
+    for (let y = 0; y <= H; y += 38) {
+      ctx.beginPath(); ctx.arc(10, y, 18, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(W - 10, y, 18, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = "#7c5c9c";
+    for (let y = 19; y <= H; y += 38) {
+      ctx.beginPath(); ctx.arc(4, y, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(W - 4, y, 7, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Elegant serif italic headline
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    ctx.shadowColor = "rgba(29,16,48,0.45)";
+    ctx.shadowBlur = 10; ctx.shadowOffsetY = 4;
+    ctx.font = "italic 800 58px Georgia, 'Times New Roman', serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("HAPPY", W / 2, 86);
+    ctx.fillText("LEVEL UP!", W / 2, 148);
+    ctx.restore();
+
+    // Ribbon banner
+    ctx.save();
+    ctx.translate(W / 2, 212);
+    ctx.rotate(-0.02);
+    ctx.fillStyle = "rgba(29,16,48,0.3)";
+    ctx.fillRect(-204, -18, 412, 44);
+    ctx.fillStyle = "#ede9fe";
+    ctx.fillRect(-208, -22, 412, 44);
+    ctx.fillStyle = "#4c1d95";
+    ctx.font = "bold 20px Georgia, 'Times New Roman', serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("ANNISA FITRI KHOIRIYAH", -2, 1);
+    ctx.restore();
+
+    // 4 Photo frames with translucent purple tape
+    const drawTape = (tx, ty, tw, th, deg) => {
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.rotate((deg * Math.PI) / 180);
+      ctx.fillStyle = "rgba(233,213,255,0.72)";
+      ctx.fillRect(-tw / 2, -th / 2, tw, th);
+      ctx.restore();
+    };
+    const slotYs = [276, 622, 968, 1314];
+    const slotH = 318;
+    slotYs.forEach((sy, i) => {
+      ctx.fillStyle = "rgba(29,16,48,0.35)";
+      ctx.fillRect(62, sy + 8, 484, slotH);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(54, sy, 492, slotH);
+      drawImageCover(ctx, photos[i], 68, sy + 14, 464, slotH - 28, filterObj, 0, mirror);
+      if (i % 2 === 0) drawTape(74, sy + 8, 92, 24, -24);
+      else drawTape(526, sy + 8, 92, 24, 24);
+    });
+
+    // Sparkles & footer
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "italic bold 24px Georgia, 'Times New Roman', serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("SIMPLY THANKFUL • 25 • 2026", W / 2, 1694);
+    ctx.font = "36px 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif";
+    ctx.fillText("🎀", W / 2, 1744);
   }
 
   function renderComposite(templateId, photos, options) {

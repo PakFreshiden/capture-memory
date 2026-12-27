@@ -1,4 +1,4 @@
-const CACHE_NAME = "capture-memory-v7";
+const CACHE_NAME = "capture-memory-v8";
 const APP_SHELL = [
   "./",
   "./index.html",
